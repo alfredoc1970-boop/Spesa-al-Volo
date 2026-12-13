@@ -4,14 +4,15 @@
 // Impronta di index.html, manifest, lib/ e icons/: la calcola scripts/versione.js e su main la aggiorna
 // da solo il workflow «Versione». Con un nome nuovo i telefoni riscaricano i componenti e 'activate'
 // cancella le copie vecchie. A mano: npm run versione.
-const VERSION = '9642c89c885b';
+const VERSION = '276f93dd40b4';
 // la lettura del cartellino pesa circa 8 MB: ha una versione sua, da cambiare solo quando cambia ocr/
 const OCR_VERSION = 'v1';
 const SHELL = 'sav-shell-' + VERSION;
 const OCR = 'sav-ocr-' + OCR_VERSION;
 const RUNTIME = 'sav-runtime-' + VERSION;
 const CORE = ['./', 'index.html', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png',
-              'icons/icon-maskable-512.png', 'icons/icon-180.png', 'icons/favicon-64.png', 'lib/xlsx.full.min.js'];
+              'icons/icon-maskable-512.png', 'icons/icon-180.png', 'icons/favicon-64.png', 'lib/xlsx.full.min.js',
+              'lib/zxing-wasm.js', 'lib/zxing_reader.wasm'];
 
 self.addEventListener('install', event => {
   event.waitUntil((async () => {

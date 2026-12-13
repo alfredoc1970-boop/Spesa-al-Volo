@@ -194,3 +194,64 @@ test('sw.js e pagina usano lo stesso nome della cache OCR', () => {
   const v = SW.match(/const OCR_VERSION = '([^']+)'/)[1];
   assert.ok(HTML.includes("caches.open('sav-ocr-" + v + "')"), 'index.html controlla la cache OCR con un nome diverso da sw.js');
 });
+
+/* ---------- andamento dei prezzi ---------- */
+const DAY = 86400000, NOW = Date.parse('2026-12-13T10:00:00Z');
+const spesa = (daysAgo, storeId, items) => ({ id: 'h' + daysAgo, date: new Date(NOW - daysAgo * DAY).toISOString(), storeId, items });
+
+test('priceIndex: acquisti per codice, in ordine di data, senza righe senza codice', () => {
+  const { priceIndex } = load(['priceIndex']);
+  const idx = priceIndex([
+    spesa(5, 's1', [{ code: '800', name: 'Latte', qty: 1, price: 129 }, { code: '', name: 'Mele', qty: 1, price: 250 }]),
+    spesa(40, 's1', [{ code: '800', name: 'Latte', qty: 2, price: 119 }]),
+    { id: 'rotta', date: 'boh', items: [{ code: '800', price: 1 }] }
+  ]);
+  assert.equal(idx.size, 1);
+  assert.deepEqual([...idx.get('800').map(p => p.price)], [119, 129]);
+});
+
+test('priceTrend: confronto col prezzo di almeno tre settimane fa, stesso negozio prima', () => {
+  const { priceIndex, priceTrend, trendText } = load(['priceIndex', 'TREND_MIN_DAYS', 'priceTrend', 'trendText']);
+  const idx = priceIndex([
+    spesa(35, 's1', [{ code: '800', qty: 1, price: 119 }]),
+    spesa(30, 's2', [{ code: '800', qty: 1, price: 99 }]),
+    spesa(10, 's1', [{ code: '800', qty: 1, price: 125 }])        // troppo recente per fare da riferimento
+  ]);
+  const tr = priceTrend(idx.get('800'), 129, 's1', NOW);
+  assert.equal(tr.ref, 119);
+  assert.equal(tr.pct, 8);
+  assert.equal(tr.sameStore, true);
+  assert.deepEqual([...tr.series], [119, 125, 129]);
+  assert.equal(trendText(tr, NOW), 'Il mese scorso 1,19 €, +8%');
+  const other = priceTrend(idx.get('800'), 129, 's9', NOW);       // negozio senza storico: uso tutti
+  assert.equal(other.ref, 99); assert.equal(other.sameStore, false);
+  assert.equal(priceTrend(idx.get('800'), 129, 's1', NOW - 20 * DAY), null, 'nessun acquisto abbastanza vecchio');
+  assert.equal(priceTrend(undefined, 129, 's1', NOW), null);
+});
+
+test('trendText: prezzo uguale, ribasso e mesi lontani', () => {
+  const { trendText } = load(['trendText']);
+  assert.equal(trendText({ ref: 200, pct: 0, days: 30, t: NOW - 30 * DAY }, NOW), 'Stesso prezzo del mese scorso (2,00 €)');
+  assert.equal(trendText({ ref: 250, pct: -12, days: 30, t: NOW - 30 * DAY }, NOW), 'Il mese scorso 2,50 €, −12%');
+  assert.equal(trendText({ ref: 250, pct: 4, days: 70, t: Date.parse('2026-10-04T10:00:00Z') }, NOW), 'A ottobre 2,50 €, +4%');
+  assert.equal(trendText({ ref: 250, pct: 0, days: 70, t: Date.parse('2026-10-04T10:00:00Z') }, NOW), 'Stesso prezzo di ottobre (2,50 €)');
+  assert.equal(trendText({ ref: 250, pct: 4, days: 400, t: Date.parse('2025-11-04T10:00:00Z') }, NOW), 'A novembre 2025 2,50 €, +4%');
+});
+
+/* ---------- lista da inviare ---------- */
+test('listShareText: prima quello che manca, poi il già preso', () => {
+  const { listShareText } = load(['listShareText']);
+  assert.equal(listShareText([{ text: 'Latte', done: false }, { text: 'Pane', done: true }, { text: 'Uova', done: false }]),
+    '🛒 Lista della spesa\n\n▫️ Latte\n▫️ Uova\n\nGià preso:\n✅ Pane');
+  assert.equal(listShareText([{ text: 'Latte', done: false }]), '🛒 Lista della spesa\n\n▫️ Latte');
+});
+
+/* ---------- lettore di codici in un file a parte ---------- */
+test('motore ZXing fuori da index.html e nella cache del service worker', () => {
+  const fs = require('node:fs'), path = require('node:path');
+  assert.ok(!HTML.includes('id="zx-wasm"'), 'il wasm non deve più essere incorporato');
+  assert.ok(HTML.length < 400000, 'index.html deve restare leggero');
+  const wasm = fs.readFileSync(path.join(__dirname, '..', 'lib', 'zxing_reader.wasm'));
+  assert.deepEqual([...wasm.subarray(0, 4)], [0, 0x61, 0x73, 0x6d], 'lib/zxing_reader.wasm deve essere un modulo WebAssembly');
+  for(const f of ['lib/zxing-wasm.js', 'lib/zxing_reader.wasm']) assert.ok(SW.includes("'" + f + "'"), f + ' manca dalla cache di sw.js');
+});
