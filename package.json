@@ -1,0 +1,9 @@
+{
+  "name": "spesa-al-volo",
+  "private": true,
+  "description": "Spesa al Volo: prove automatiche delle parti senza pagina (somme, scontrino, backup, CSV)",
+  "scripts": {
+    "test": "node --test test/app.test.js"
+  },
+  "engines": { "node": ">=18" }
+}

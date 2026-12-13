@@ -1,10 +1,14 @@
 /* Spesa al Volo – service worker
    - l'app si apre subito dalla copia salvata e si aggiorna da sola in sottofondo
    - i componenti (lettura cartellino, Excel, icone) restano sul telefono per l'uso senza rete */
-const VERSION = 'v1';
+// DA CAMBIARE A OGNI RILASCIO (anche per un solo file in lib/ o icons/): con un nome nuovo i telefoni
+// riscaricano i componenti e 'activate' cancella le copie vecchie. Senza, restano quelli del primo avvio.
+const VERSION = 'v2';
+// la lettura del cartellino pesa circa 8 MB: ha una versione sua, da cambiare solo quando cambia ocr/
+const OCR_VERSION = 'v1';
 const SHELL = 'sav-shell-' + VERSION;
-const OCR = 'sav-ocr-v1';
-const RUNTIME = 'sav-runtime-v1';
+const OCR = 'sav-ocr-' + OCR_VERSION;
+const RUNTIME = 'sav-runtime-' + VERSION;
 const CORE = ['./', 'index.html', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png',
               'icons/icon-maskable-512.png', 'icons/icon-180.png', 'icons/favicon-64.png', 'lib/xlsx.full.min.js'];
 

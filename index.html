@@ -782,7 +782,7 @@ button{cursor:pointer}
       <input id="st-name" type="text" placeholder="Nome del negozio, es. Conad Via Firenze" maxlength="50" aria-label="Nome del negozio">
       <button class="btn btn-go" type="submit">Aggiungi</button>
     </form>
-    <p class="hint">Le posizioni dei negozi restano solo su questo telefono. I negozi vicini vengono dalla mappa di OpenStreetMap.</p>
+    <p class="hint">I negozi che salvi e le loro posizioni restano solo su questo telefono. Per mostrarti i negozi vicini, quando apri questa schermata la tua posizione viene inviata ai server della mappa di OpenStreetMap (Overpass), che rispondono con i negozi intorno a te.</p>
     <div class="panel-actions">
       <button class="btn" id="st-locate" type="button">Rileva di nuovo</button>
       <button class="btn btn-go" id="st-close" type="button">Chiudi</button>
@@ -990,10 +990,140 @@ const KEY = { cart:'spesaVolo.cart.v1', cat:'spesaVolo.catalog.v1', set:'spesaVo
               stores:'spesaVolo.stores.v1', cats:'spesaVolo.catalogs.v1', cur:'spesaVolo.store.v1',
               list:'spesaVolo.list.v1', hist:'spesaVolo.history.v1', info:'spesaVolo.info.v1' };
 const LOCAL = !!window.SAV_LOCAL;   // versione GitHub: componenti nel repository, funzionano senza rete
+let storeWarnAt = 0, storeFails = 0;              // salvataggi non riusciti dall'apertura
 const store = {
   get(k, d){ try{ const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); }catch(e){ return d; } },
-  set(k, v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){} }
+  /* true se il dato è stato salvato. Con la memoria piena sacrifica prima le schede prodotto (si riscaricano da sole),
+     poi avvisa: un salvataggio perso non deve passare in silenzio */
+  set(k, v){
+    let text;
+    try{ text = JSON.stringify(v); }catch(e){ return false; }
+    try{ localStorage.setItem(k, text); return true; }catch(e){}
+    if(k === KEY.info) return false;                 // la cache delle schede non merita un avviso
+    try{ localStorage.removeItem(KEY.info); localStorage.setItem(k, text); return true; }catch(e){}
+    storeFails++;
+    if(Date.now() - storeWarnAt > 60000){
+      storeWarnAt = Date.now();
+      try{ toast('Non riesco a salvare', 'La memoria dell\'app è piena: fai un backup dalle impostazioni e cancella le spese vecchie dallo storico', { tone:'warn' }); }catch(e){}
+    }
+    return false;
+  }
 };
+
+/* ---------- controlli puri (senza pagina: provati in test/) ---------- */
+const PINFO_MAX = 500;                               // schede Open Food Facts tenute in memoria
+/* tiene solo le schede più recenti: la cache non deve riempire lo spazio dei dati veri */
+function prunePinfo(map, max){
+  const keys = Object.keys(map);
+  if(keys.length <= max) return 0;
+  const old = keys.sort((a, b) => ((map[b] && map[b].t) || 0) - ((map[a] && map[a].t) || 0)).slice(max);
+  old.forEach(k => { delete map[k]; });
+  return old.length;
+}
+/* cella CSV per Excel: testo tra virgolette e, se inizia come una formula (= + - @ tab a capo), preceduto da un apostrofo */
+function csvCell(v){
+  if(v instanceof Date) return v.toLocaleString('it-IT');
+  if(typeof v === 'number') return String(v).replace('.', ',');
+  let t = String(v == null ? '' : v);
+  if(/^[=+\-@\t\r\n]/.test(t)) t = "'" + t;
+  return '"' + t.replace(/"/g, '""') + '"';
+}
+/* backup da ripristinare: tiene solo le voci con la forma giusta, scarta il resto e lo conta.
+   Restituisce null se il file non ha nemmeno la struttura di base. */
+function cleanBackup(d){
+  const isObj = x => !!x && typeof x === 'object' && !Array.isArray(x);
+  if(!isObj(d)) return null;
+  const okKey = k => typeof k === 'string' && k.length > 0 && k.length <= 200 && k !== '__proto__' && k !== 'constructor' && k !== 'prototype';
+  const okId = x => typeof x === 'string' && x.length > 0 && x.length <= 80 && okKey(x);
+  const okCents = (x, min) => Number.isInteger(x) && x >= min && x <= 10000000;          // fino a 100.000 €
+  const okQty = x => Number.isInteger(x) && x >= 0 && x <= 9999;
+  const okDay = x => typeof x === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x);
+  const txt = (x, n) => typeof x === 'string' ? x.slice(0, n) : '';
+  const MAXS = 300;
+  // copia dei soli campi semplici (testo, numeri, sì/no, null): niente oggetti inattesi né chiavi pericolose
+  const plain = o => {
+    const out = {};
+    for(const k of Object.keys(o)){
+      if(!okKey(k)) continue;
+      const v = o[k];
+      if(typeof v === 'string') out[k] = v.slice(0, MAXS);
+      else if((typeof v === 'number' && Number.isFinite(v)) || typeof v === 'boolean' || v === null) out[k] = v;
+    }
+    return out;
+  };
+  // offerta del listino: { since, until, regular }
+  const offer = o => isObj(o) && (okDay(o.until) || okDay(o.since))
+    ? { since: okDay(o.since) ? o.since : null, until: okDay(o.until) ? o.until : null, regular: okCents(o.regular, 1) ? o.regular : null } : null;
+  let dropped = 0;
+  const list = (src, max, fix) => {
+    if(src == null) return [];
+    if(!Array.isArray(src)){ dropped++; return []; }
+    const out = [];
+    for(const x of src.slice(0, max)){ const y = isObj(x) ? fix(x) : null; if(y) out.push(y); else dropped++; }
+    dropped += Math.max(0, src.length - max);
+    return out;
+  };
+  const coord = (x, lim) => typeof x === 'number' && Number.isFinite(x) && Math.abs(x) <= lim ? x : null;
+
+  const stores = list(d.stores, 500, s => {
+    if(!okId(s.id) || typeof s.name !== 'string' || !s.name.trim()) return null;
+    const o = plain(s), lat = coord(s.lat, 90), lon = coord(s.lon, 180);
+    o.name = s.name.slice(0, 50); o.lat = lat != null && lon != null ? lat : null; o.lon = o.lat != null ? lon : null;
+    return o;
+  });
+  const catalogs = {};
+  if(d.catalogs != null && !isObj(d.catalogs)) dropped++;
+  for(const sid of Object.keys(isObj(d.catalogs) ? d.catalogs : {})){
+    const cat = d.catalogs[sid];
+    if(!okKey(sid) || !isObj(cat)){ dropped++; continue; }
+    const dest = catalogs[sid] = {};
+    for(const code of Object.keys(cat).slice(0, 20000)){
+      const v = cat[code];
+      if(!okKey(code) || !isObj(v) || typeof v.name !== 'string' || !okCents(v.price, 0)){ dropped++; continue; }
+      const e = { name: v.name.slice(0, 80), price: v.price, t: Number.isFinite(v.t) ? v.t : 0 };
+      const of = offer(v.offer); if(of) e.offer = of;
+      dest[code] = e;
+    }
+  }
+  const item = it => typeof it.name === 'string' && okCents(it.price, -10000000) && Number.isInteger(it.qty) && it.qty > 0 && it.qty <= 9999
+    ? { code: txt(it.code, 200), name: it.name.slice(0, 80), qty: it.qty, price: it.price } : null;
+  const history = list(d.history, 5000, h => {
+    if(!okId(h.id) || typeof h.date !== 'string' || isNaN(Date.parse(h.date)) || !Array.isArray(h.items)) return null;
+    const items = [];
+    for(const it of h.items.slice(0, 2000)){ const y = isObj(it) ? item(it) : null; if(y) items.push(y); else dropped++; }
+    const sum = items.reduce((s, it) => s + it.price * it.qty, 0);
+    const o = plain(h);
+    o.items = items;
+    o.total = okCents(h.total, -10000000) ? h.total : sum;
+    o.pz = okQty(h.pz) ? h.pz : items.reduce((s, it) => s + it.qty, 0);
+    o.rows = okQty(h.rows) ? h.rows : items.length;
+    o.budget = okCents(h.budget, 0) ? h.budget : 0;
+    o.storeId = okId(h.storeId) ? h.storeId : null;
+    o.store = txt(h.store, 80);
+    const r = h.receipt;
+    o.receipt = isObj(r) ? { total: okCents(r.total, -10000000) ? r.total : null, over: okCents(r.over, -10000000) ? r.over : 0, issues: okQty(r.issues) ? r.issues : 0 } : null;
+    return o;
+  });
+  const shopList = list(d.list, 500, it => {
+    if(typeof it.text !== 'string' || !it.text.trim()) return null;
+    const o = plain(it); o.text = it.text.slice(0, 40); o.id = okId(it.id) ? it.id : 'r' + Math.random().toString(36).slice(2, 9);
+    return o;
+  });
+  const cart = list(d.cart, 2000, l => {
+    if(!okId(l.id) || typeof l.code !== 'string' || typeof l.name !== 'string' || !okCents(l.price, -10000000) || !okQty(l.qty)) return null;
+    const o = plain(l); o.name = l.name.slice(0, 80); o.n = okQty(l.n) ? l.n : 0;
+    if(l.offer === true || okDay(l.offer)) o.offer = l.offer; else delete o.offer;     // riga del conto: data di fine offerta o true
+    return o;
+  });
+  let settings = {};
+  if(isObj(d.settings)){
+    settings = plain(d.settings);
+    if(Array.isArray(d.settings.allergens)) settings.allergens = d.settings.allergens.filter(a => typeof a === 'string' && a.length <= 40).slice(0, 30);
+    if('budget' in settings && !okCents(settings.budget, 0)) delete settings.budget;
+  }
+  const cur = okId(d.cur) && stores.some(s => s.id === d.cur) ? d.cur : null;
+  return { stores, catalogs, cur, settings, list: shopList, history, cart, dropped };
+}
 
 /* ---------- utilità ---------- */
 const $ = id => document.getElementById(id);
@@ -1158,7 +1288,7 @@ let shopList = store.get(KEY.list, []) || [];        // [{ id, text, manual, cod
 let history = store.get(KEY.hist, []) || [];         // spese chiuse
 function saveList(){ store.set(KEY.list, shopList); }
 let pinfo = store.get(KEY.info, {}) || {};           // schede prodotto da Open Food Facts, per codice
-function savePinfo(){ store.set(KEY.info, pinfo); }
+function savePinfo(){ prunePinfo(pinfo, PINFO_MAX); store.set(KEY.info, pinfo); }
 const ALLERG = { gluten:'Glutine', milk:'Latte', eggs:'Uova', nuts:'Frutta a guscio', peanuts:'Arachidi', soybeans:'Soia', fish:'Pesce',
   crustaceans:'Crostacei', molluscs:'Molluschi', celery:'Sedano', mustard:'Senape', 'sesame-seeds':'Sesamo',
   'sulphur-dioxide-and-sulphites':'Solfiti', lupin:'Lupini' };
@@ -2316,7 +2446,7 @@ $('hist-xls').addEventListener('click', async () => {
     name = 'Spesa al Volo - storico ' + stamp + '.xlsx';
   }catch(e){
     // senza rete: file CSV che Excel apre comunque
-    const text = '﻿' + rows.art.map(r => r.map(v => v instanceof Date ? v.toLocaleString('it-IT') : typeof v === 'number' ? String(v).replace('.', ',') : '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"').join(';')).join('\r\n');
+    const text = '﻿' + rows.art.map(r => r.map(csvCell).join(';')).join('\r\n');
     blob = new Blob([text], { type:'text/csv;charset=utf-8' }); name = 'Spesa al Volo - articoli ' + stamp + '.csv'; csv = true;
   }
   try{
@@ -3033,11 +3163,12 @@ $('bk-file').addEventListener('change', async e => {
   if(!f) return;
   let j = null;
   try{ j = JSON.parse(await f.text()); }catch(err){}
-  if(!j || j.app !== 'spesa-al-volo' || !j.data){ toast('Questo file non è un backup di Spesa al Volo', f.name, { tone:'warn' }); return; }
-  pendingRestore = j.data;
+  const data = j && j.app === 'spesa-al-volo' ? cleanBackup(j.data) : null;
+  if(!data){ toast('Questo file non è un backup di Spesa al Volo', f.name, { tone:'warn' }); return; }
+  pendingRestore = data;
   const d = new Date(j.date);
   $('bk-restore-t').textContent = 'Backup del ' + d.toLocaleDateString('it-IT') + ' alle ' + d.toLocaleTimeString('it-IT', { hour:'2-digit', minute:'2-digit' }) +
-    ': ' + countsText(counts(j.data)) + '. Vuoi unirlo ai dati di questo telefono o sostituirli?';
+    ': ' + countsText(counts(data)) + (data.dropped ? ' (' + data.dropped + (data.dropped === 1 ? ' voce rovinata scartata' : ' voci rovinate scartate') + ')' : '') + '. Vuoi unirlo ai dati di questo telefono o sostituirli?';
   disarmReplace();
   $('bk-restore').hidden = false;
 });
@@ -3045,9 +3176,11 @@ $('bk-cancel').addEventListener('click', () => { pendingRestore = null; $('bk-re
 function persistAll(){ saveStores(); saveCat(); saveList(); saveHist(); saveSet(); save(); store.set(KEY.cur, curStore); store.set(KEY.seen, true); }
 function afterRestore(msg, sub){
   catalog = catalogs[curStore || '_'] || (catalogs[curStore || '_'] = {});
+  const fails = storeFails;
   persistAll(); pendingRestore = null; $('bk-restore').hidden = true;
   budgetLevel = 0; lastBudLevel = null;
   updateStoreBar(); render(); refreshSettings(); updateSettingsDot();
+  if(storeFails > fails){ feedback('ask'); toast('Dati caricati ma non salvati', 'La memoria dell\'app è piena: alla prossima apertura non li ritroveresti. Cancella le spese vecchie dallo storico e riprova', { tone:'warn' }); return; }
   feedback('add'); toast(msg, sub);
 }
 let armedReplace = false, armReplaceTimer = 0;
@@ -3060,15 +3193,13 @@ $('bk-replace').addEventListener('click', () => {
     return;
   }
   disarmReplace();
-  stores = Array.isArray(d.stores) ? d.stores : [];
-  catalogs = d.catalogs && typeof d.catalogs === 'object' ? d.catalogs : {};
+  stores = d.stores; catalogs = d.catalogs;       // già controllati da cleanBackup
   curStore = d.cur && stores.some(s => s.id === d.cur) ? d.cur : null;
-  shopList = Array.isArray(d.list) ? d.list : [];
-  history = Array.isArray(d.history) ? d.history : [];
-  cart = Array.isArray(d.cart) ? d.cart : []; demo = false; undoState = null;
+  shopList = d.list; history = d.history;
+  cart = d.cart; demo = false; undoState = null;
   seq = cart.reduce((m, l) => Math.max(m, l.n || 0), 0);
   const keep = { installAsked: settings.installAsked, gps: settings.gps, big: settings.big, light: settings.light };   // l'aspetto resta quello di questo telefono
-  Object.assign(settings, d.settings || {}, keep, { lastBackup: Date.now() });
+  Object.assign(settings, d.settings, keep, { lastBackup: Date.now() });
   afterRestore('Dati ripristinati', countsText(counts({ stores, catalogs, history, list: shopList })));
 });
 $('bk-merge').addEventListener('click', () => {
