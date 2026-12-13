@@ -38,4 +38,5 @@ jobs:
         if: steps.salva.outputs.cambiato == 'si'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh api -X POST "repos/${{ github.repository }}/pages/builds" || echo "Pubblicazione non richiesta: partirà col prossimo push"
+        run: |
+          gh api -X POST "repos/${{ github.repository }}/pages/builds" || echo "Pubblicazione non richiesta, partirà col prossimo push"
