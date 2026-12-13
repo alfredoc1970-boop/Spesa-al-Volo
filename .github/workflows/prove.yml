@@ -11,3 +11,6 @@ jobs:
         with:
           node-version: 22
       - run: npm test
+      - name: VERSION di sw.js aggiornata
+        if: github.event_name == 'pull_request'
+        run: node scripts/versione.js --check

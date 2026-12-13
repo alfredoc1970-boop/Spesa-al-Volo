@@ -1,9 +1,10 @@
 /* Spesa al Volo – service worker
    - l'app si apre subito dalla copia salvata e si aggiorna da sola in sottofondo
    - i componenti (lettura cartellino, Excel, icone) restano sul telefono per l'uso senza rete */
-// DA CAMBIARE A OGNI RILASCIO (anche per un solo file in lib/ o icons/): con un nome nuovo i telefoni
-// riscaricano i componenti e 'activate' cancella le copie vecchie. Senza, restano quelli del primo avvio.
-const VERSION = 'v2';
+// Impronta di index.html, manifest, lib/ e icons/: la calcola scripts/versione.js e su main la aggiorna
+// da solo il workflow «Versione». Con un nome nuovo i telefoni riscaricano i componenti e 'activate'
+// cancella le copie vecchie. A mano: npm run versione.
+const VERSION = '9642c89c885b';
 // la lettura del cartellino pesa circa 8 MB: ha una versione sua, da cambiare solo quando cambia ocr/
 const OCR_VERSION = 'v1';
 const SHELL = 'sav-shell-' + VERSION;

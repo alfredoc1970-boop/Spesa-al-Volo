@@ -3,7 +3,10 @@
   "private": true,
   "description": "Spesa al Volo: prove automatiche delle parti senza pagina (somme, scontrino, backup, CSV)",
   "scripts": {
-    "test": "node --test test/app.test.js"
+    "test": "node --test test/app.test.js",
+    "versione": "node scripts/versione.js"
   },
-  "engines": { "node": ">=18" }
+  "engines": {
+    "node": ">=18"
+  }
 }
