@@ -1,0 +1,16 @@
+name: Prove
+on:
+  push:
+  pull_request:
+jobs:
+  prove:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm test
+      - name: VERSION di sw.js aggiornata
+        if: github.event_name == 'pull_request'
+        run: node scripts/versione.js --check
