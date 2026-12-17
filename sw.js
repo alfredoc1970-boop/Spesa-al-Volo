@@ -4,7 +4,7 @@
 // Impronta di index.html, manifest, lib/ e icons/: la calcola scripts/versione.js e su main la aggiorna
 // da solo il workflow «Versione». Con un nome nuovo i telefoni riscaricano i componenti e 'activate'
 // cancella le copie vecchie. A mano: npm run versione.
-const VERSION = '276f93dd40b4';
+const VERSION = '8abf533c6125';
 // la lettura del cartellino pesa circa 8 MB: ha una versione sua, da cambiare solo quando cambia ocr/
 const OCR_VERSION = 'v1';
 const SHELL = 'sav-shell-' + VERSION;
@@ -12,7 +12,8 @@ const OCR = 'sav-ocr-' + OCR_VERSION;
 const RUNTIME = 'sav-runtime-' + VERSION;
 const CORE = ['./', 'index.html', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png',
               'icons/icon-maskable-512.png', 'icons/icon-180.png', 'icons/favicon-64.png', 'lib/xlsx.full.min.js',
-              'lib/zxing-wasm.js', 'lib/zxing_reader.wasm'];
+              'lib/zxing-wasm.js', 'lib/zxing_reader.wasm', 'lib/fonts/fonts.css', 'lib/fonts/Onest-latin.woff2',
+              'lib/fonts/Onest-latin-ext.woff2', 'lib/fonts/MartianMono-latin.woff2', 'lib/fonts/MartianMono-latin-ext.woff2'];
 
 self.addEventListener('install', event => {
   event.waitUntil((async () => {
@@ -81,13 +82,6 @@ async function cacheFirst(req, name) {
   return res;
 }
 
-async function staleWhileRevalidate(req, name) {
-  const cache = await caches.open(name);
-  const hit = await cache.match(req);
-  const net = fetch(req).then(res => { if (res.ok || res.type === 'opaque') cache.put(req, res.clone()).catch(() => {}); return res; });
-  return hit || net;
-}
-
 self.addEventListener('fetch', event => {
   const req = event.request;
   if (req.method !== 'GET') return;
@@ -98,9 +92,6 @@ self.addEventListener('fetch', event => {
     if (url.pathname.endsWith('/sw.js')) return;
     event.respondWith(cacheFirst(req, SHELL).catch(() => caches.match(req)));
     return;
-  }
-  if (url.hostname === 'fonts.googleapis.com' || url.hostname === 'fonts.gstatic.com') {
-    event.respondWith(staleWhileRevalidate(req, RUNTIME)); return;
   }
   // mappa negozi e nomi prodotti: sempre dalla rete (se manca, l'app lo gestisce)
 });
